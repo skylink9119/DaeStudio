@@ -1,15 +1,22 @@
 {
   "admin/services/daestudio": {
-    "title": "DaeStudio 面板",
+    "title": "DaeStudio",
     "order": 15,
     "action": {
-      "type": "view",
-      "path": "daed-next/main-4bbf7676"
+      "type": "firstchild"
     },
     "depends": {
       "acl": [
         "luci-app-daed-next"
       ]
+    }
+  },
+  "admin/services/daestudio/overview": {
+    "title": "概览",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "daestudio/studio"
     }
   }
 }

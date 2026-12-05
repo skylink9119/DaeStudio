@@ -6,7 +6,8 @@
         "luci.daestudio": [
           "list_openclash_configs",
           "read_openclash_config",
-          "core_logs"
+          "core_logs",
+          "status"
         ]
       }
     },
@@ -21,7 +22,8 @@
       },
       "ubus": {
         "luci.daestudio": [
-          "fetch_subscription"
+          "fetch_subscription",
+          "service"
         ]
       }
     }

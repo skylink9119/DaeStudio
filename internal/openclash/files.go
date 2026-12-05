@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -90,9 +91,24 @@ func Call(dir, method, name string) (any, error) {
 	return map[string]string{"content": string(data)}, nil
 }
 
+// luciStatusMethod and luciServiceMethod expose a small, read-mostly bridge for
+// the LuCI overview page. They live in this package because openclash.RPC is
+// already the rpcd entry point used by luci.daestudio.
+const (
+	luciStatusMethod  = "status"
+	luciServiceMethod = "service"
+)
+
 func RPC(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 1 && args[0] == "list" {
-		return json.NewEncoder(out).Encode(map[string]any{subfetch.Method: map[string]string{"job": "string"}, "core_logs": map[string]string{}, "list_openclash_configs": map[string]string{}, "read_openclash_config": map[string]string{"filename": "string"}})
+		return json.NewEncoder(out).Encode(map[string]any{
+			subfetch.Method:        map[string]string{"job": "string"},
+			"core_logs":            map[string]string{},
+			"list_openclash_configs": map[string]string{},
+			"read_openclash_config":  map[string]string{"filename": "string"},
+			luciStatusMethod:         map[string]string{},
+			luciServiceMethod:        map[string]string{"target": "string", "action": "string"},
+		})
 	}
 	if len(args) != 2 || args[0] != "call" {
 		return fmt.Errorf("无效的 rpcd 调用")
@@ -100,6 +116,8 @@ func RPC(args []string, in io.Reader, out io.Writer) error {
 	var p struct {
 		Job      string `json:"job"`
 		Filename string `json:"filename"`
+		Target   string `json:"target"`
+		Action   string `json:"action"`
 	}
 	if err := json.NewDecoder(io.LimitReader(in, 4096)).Decode(&p); err != nil && err != io.EOF {
 		return err
@@ -110,9 +128,42 @@ func RPC(args []string, in io.Reader, out io.Writer) error {
 	if args[1] == "core_logs" {
 		return json.NewEncoder(out).Encode(map[string]any{"logs": daemon.CoreLogTail()})
 	}
+	if args[1] == luciStatusMethod {
+		return json.NewEncoder(out).Encode(daemon.LuCIStatusForRPC(""))
+	}
+	if args[1] == luciServiceMethod {
+		return json.NewEncoder(out).Encode(luciService(p.Target, p.Action))
+	}
 	result, err := Call(Directory, args[1], p.Filename)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(result)
+}
+
+// luciService runs a fixed set of init-script commands. Commands and targets
+// are strictly allow-listed; no caller-supplied string ever reaches a shell.
+func luciService(target, action string) map[string]any {
+	scripts := map[string]string{
+		"panel": "/etc/init.d/daed-next",
+		"core":  "/etc/init.d/dae",
+	}
+	script, ok := scripts[target]
+	if !ok {
+		return map[string]any{"ok": false, "error": "无效的服务目标"}
+	}
+	actions := map[string]bool{"start": true, "stop": true, "restart": true, "reload": true}
+	if !actions[action] {
+		return map[string]any{"ok": false, "error": "无效的操作"}
+	}
+	if _, err := os.Stat(script); err != nil {
+		return map[string]any{"ok": false, "error": "服务脚本不存在: " + script}
+	}
+	cmd := exec.Command(script, action)
+	cmd.Env = append(os.Environ(), "PATH=/usr/sbin:/usr/bin:/sbin:/bin")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return map[string]any{"ok": false, "error": fmt.Sprintf("执行失败: %v: %s", err, strings.TrimSpace(string(out)))}
+	}
+	return map[string]any{"ok": true, "message": target + " " + action + " 已完成"}
 }
