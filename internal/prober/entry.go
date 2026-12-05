@@ -33,15 +33,22 @@ var (
 	docIPv6Prefix    = netip.MustParsePrefix("2001:db8::/32")
 )
 
-func isDisallowedProbeAddr(addr netip.Addr) bool {
+func isDisallowedProbeAddr(addr netip.Addr, allowReserved bool) bool {
 	addr = addr.Unmap()
-	return !addr.IsValid() ||
+	if !addr.IsValid() ||
 		addr.IsLoopback() ||
-		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
 		addr.IsLinkLocalMulticast() ||
 		addr.IsMulticast() ||
-		addr.IsUnspecified() ||
+		addr.IsUnspecified() {
+		return true
+	}
+	// Manually added nodes are user-supplied and must be probeable even when they
+	// live in private or CGNAT space (e.g. Tailscale 100.64.0.0/10 entries).
+	if allowReserved {
+		return false
+	}
+	return addr.IsPrivate() ||
 		cgnatPrefix.Contains(addr) ||
 		nat64Prefix.Contains(addr) ||
 		sixToFourPrefix.Contains(addr) ||
@@ -55,7 +62,7 @@ func isDisallowedProbeAddr(addr netip.Addr) bool {
 		docIPv6Prefix.Contains(addr)
 }
 
-func resolvePublicProbeIPs(ctx context.Context, rawHost string) ([]netip.Addr, error) {
+func resolvePublicProbeIPs(ctx context.Context, rawHost string, allowReserved bool) ([]netip.Addr, error) {
 	host := strings.Trim(strings.TrimSpace(rawHost), "[]")
 	if idx := strings.IndexByte(host, '%'); idx >= 0 {
 		host = host[:idx]
@@ -78,7 +85,7 @@ func resolvePublicProbeIPs(ctx context.Context, rawHost string) ([]netip.Addr, e
 	var v4, v6 []netip.Addr
 	for _, ip := range addrs {
 		u := ip.Unmap()
-		if isDisallowedProbeAddr(u) {
+		if isDisallowedProbeAddr(u, allowReserved) {
 			return nil, fmt.Errorf("禁止探测内网或保留地址")
 		}
 		if u.Is4() {
@@ -191,7 +198,9 @@ func probeEntry(parent context.Context, n model.Node, timeout time.Duration, mar
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	ips, err := resolvePublicProbeIPs(ctx, n.Address)
+	// Manual nodes are explicit user input, so reserved/CGNAT entries (Tailscale,
+	// private proxies) must stay probeable. Subscription nodes remain restricted.
+	ips, err := resolvePublicProbeIPs(ctx, n.Address, strings.TrimSpace(n.SubID) == "")
 	if err != nil {
 		r.Error = err.Error()
 		return r
