@@ -43,3 +43,29 @@ func TestNativeHTTPProbe(t *testing.T) {
 		t.Fatal(res)
 	}
 }
+
+func TestManualNodeProbeAddressPolicy(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name          string
+		host          string
+		allowReserved bool
+		wantErr       bool
+	}{
+		{"manual tailscale CGNAT", "100.123.219.68", true, false},
+		{"subscription CGNAT", "100.123.219.68", false, true},
+		{"manual private", "192.168.50.2", true, false},
+		{"subscription private", "192.168.50.2", false, true},
+		{"manual loopback still blocked", "127.0.0.1", true, true},
+		{"manual ipv6 loopback still blocked", "::1", true, true},
+		{"manual multicast still blocked", "224.0.0.1", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resolvePublicProbeIPs(ctx, tc.host, tc.allowReserved)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("host=%s allowReserved=%v err=%v wantErr=%v", tc.host, tc.allowReserved, err, tc.wantErr)
+			}
+		})
+	}
+}
