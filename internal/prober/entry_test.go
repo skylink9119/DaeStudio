@@ -5,6 +5,7 @@ import (
 	"daed-next/internal/model"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +68,35 @@ func TestManualNodeProbeAddressPolicy(t *testing.T) {
 				t.Fatalf("host=%s allowReserved=%v err=%v wantErr=%v", tc.host, tc.allowReserved, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestIsLocalProbeAddress(t *testing.T) {
+	cases := []struct {
+		addr string
+		want bool
+	}{
+		{"192.168.50.2", true},
+		{"10.0.0.1", true},
+		{"172.16.0.1", true},
+		{"100.101.1.2", true},
+		{"100.64.0.1", true},
+		{"fd7a:115c:a1e0::1", true},
+		{"169.254.1.1", true},
+		{"1.1.1.1", false},
+		{"18.183.254.89", false},
+		{"2606:4700::1111", false},
+	}
+	for _, tc := range cases {
+		if got := isLocalProbeAddress(netip.MustParseAddr(tc.addr)); got != tc.want {
+			t.Errorf("isLocalProbeAddress(%s)=%v want %v", tc.addr, got, tc.want)
+		}
+	}
+	// Local targets must not trip the <2ms transparent-proxy heuristic.
+	if r := recordLatency(Result{Method: "tcp"}, 500*time.Microsecond, isLocalProbeAddress(netip.MustParseAddr("100.101.1.2"))); !r.Alive || r.Status != "ok" {
+		t.Fatalf("local fast probe should be ok, got %+v", r)
+	}
+	if r := recordLatency(Result{Method: "tcp"}, 500*time.Microsecond, isLocalProbeAddress(netip.MustParseAddr("1.1.1.1"))); r.Alive || r.Status != "suspect" {
+		t.Fatalf("public fast probe should be suspect, got %+v", r)
 	}
 }
