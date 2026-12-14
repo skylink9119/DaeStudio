@@ -214,9 +214,38 @@ func compileAsset(stage, cache, name string, sets []model.RuleSet) error {
 	return errors.Join(write(), f.Close())
 }
 
+// Compare both compiled databases, including their tags. A missing or
+// unreadable asset must go through the normal validation and repair path.
+func sameRuleAssets(dir, stage string) bool {
+	for _, name := range ruleAssets {
+		live := filepath.Join(dir, name)
+		info, err := os.Lstat(live)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0644 {
+			return false
+		}
+		next, size, err := fileSHA256Hex(filepath.Join(stage, name))
+		if err != nil || size != info.Size() {
+			return false
+		}
+		current, _, err := fileSHA256Hex(live)
+		if err != nil || current != next {
+			return false
+		}
+	}
+	return true
+}
+
 // Commit state only after both databases and the running kernel accepted the
 // change. Keep opMu through rollback so other service actions see a consistent pair.
 func (m *Manager) InstallRuleSets(ctx context.Context, cache string, sets []model.RuleSet, commit func() error) error {
+	return m.installRuleSets(ctx, cache, sets, commit, false)
+}
+
+func (m *Manager) RefreshRuleSets(ctx context.Context, cache string, sets []model.RuleSet, commit func() error) error {
+	return m.installRuleSets(ctx, cache, sets, commit, true)
+}
+
+func (m *Manager) installRuleSets(ctx context.Context, cache string, sets []model.RuleSet, commit func() error, background bool) error {
 	dir := m.GeoDataDir()
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -235,6 +264,9 @@ func (m *Manager) InstallRuleSets(ctx context.Context, cache string, sets []mode
 	}
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if background && sameRuleAssets(dir, stage) {
+		return commit()
+	}
 	if err := stageAssetSiblings(dir, stage); err != nil {
 		return err
 	}

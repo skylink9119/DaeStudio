@@ -1,6 +1,6 @@
 APP_NAME := daed-next
 BUILD_DIR := dist
-VERSION ?= v2.1.0
+VERSION ?= v2.1.1
 DEFAULT_REPO ?= skylink9119/DaeStudio
 LDFLAGS := -s -w -X daed-next/internal/daemon.PanelVersion=$(VERSION) -X daed-next/internal/daemon.DefaultUpdateRepo=$(DEFAULT_REPO)
 

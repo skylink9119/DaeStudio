@@ -30,7 +30,7 @@ docker load -i daestudio-docker-amd64.tar.gz
 docker run -d --name daestudio --restart unless-stopped \
   --privileged --network host --ulimit memlock=-1:-1 \
   -v /sys/fs/bpf:/sys/fs/bpf -v daestudio-config:/etc/dae \
-  daestudio:v2.1.0-amd64
+  daestudio:v2.1.1-amd64
 ```
 
 容器使用宿主网络并有权修改宿主机的网络规则。请先停止同机其他 dae 实例。面板默认监听宿主机 `127.0.0.1:2023`，可通过 SSH 端口转发访问。升级时重新加载镜像并用原配置卷重建容器。删除容器用 `docker rm -f daestudio`，确认丢弃全部配置后再执行 `docker volume rm daestudio-config`。
@@ -48,7 +48,7 @@ docker run -d --name daestudio --restart unless-stopped \
 旧版本缺少本地脚本，或已经单独卸掉面板时，可下载固定版本脚本执行彻底卸载：
 
 ```sh
-f="$(mktemp)" && curl -fL https://github.com/skylink9119/DaeStudio/releases/download/v2.1.0/uninstall.sh -o "$f" && sh "$f" purge --yes
+f="$(mktemp)" && curl -fL https://github.com/skylink9119/DaeStudio/releases/download/v2.1.1/uninstall.sh -o "$f" && sh "$f" purge --yes
 ```
 
 

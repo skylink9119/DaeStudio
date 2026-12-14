@@ -2193,10 +2193,17 @@ func (s *Server) refreshSingleSubBackground(sub model.Subscription) bool {
 	s.mu.RLock()
 	candidate := s.state.Clone()
 	s.mu.RUnlock()
+	beforeConfig := s.renderConfig(candidate)
 	found := false
 	for i, existing := range candidate.Subscriptions {
 		if existing.ID != sub.ID || !existing.Enabled || strings.TrimSpace(existing.URL) != strings.TrimSpace(sub.URL) {
 			continue
+		}
+		// The fetch ran outside changeMu. Discard a stale response if a manual
+		// refresh won the race or the user changed the schedule or client.
+		if existing.AutoUpdateHours <= 0 || existing.AutoUpdateHours != sub.AutoUpdateHours ||
+			existing.UpdatedAt != sub.UpdatedAt || existing.UserAgent != sub.UserAgent {
+			return false
 		}
 		if existing.Tag != sub.Tag || existing.ExcludeKeywords != sub.ExcludeKeywords {
 			reparsed, reformat, rerr := parseFetchedBody(raw, existing.ID, existing.Tag, existing.ExcludeKeywords, true)
@@ -2220,23 +2227,40 @@ func (s *Server) refreshSingleSubBackground(sub model.Subscription) bool {
 	if !found {
 		return false
 	}
-	var kept []model.Node
+	// Keep the positions of other subscriptions and manual nodes. Appending
+	// the whole source at the end used to change fixed-index selections.
+	nodes = preserveNodeIDs(candidate.Nodes, nodes, sub.ID)
+	merged := make([]model.Node, 0, len(candidate.Nodes))
 	for _, n := range candidate.Nodes {
 		if n.SubID != sub.ID {
-			kept = append(kept, n)
+			merged = append(merged, n)
+		} else if len(nodes) > 0 {
+			merged = append(merged, nodes[0])
+			nodes = nodes[1:]
 		}
 	}
-	candidate.Nodes = append(kept, preserveNodeIDs(candidate.Nodes, nodes, sub.ID)...)
+	candidate.Nodes = append(merged, nodes...)
 	if s.validateOutbounds(candidate) != nil {
 		return false
 	}
-	oldConfig, readErr := os.ReadFile(s.mgr.ConfigPath())
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return false
-	}
-	wasRunning := s.mgr.Stats().Running
-	if s.mgr.ApplyConfig(s.renderConfig(candidate), wasRunning, false) != nil {
-		return false
+
+	// A metadata-only update must not publish other pending panel edits.
+	nextConfig := s.renderConfig(candidate)
+	var oldConfig []byte
+	var applied, wasRunning bool
+	if nextConfig != beforeConfig {
+		var readErr error
+		oldConfig, readErr = os.ReadFile(s.mgr.ConfigPath())
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return false
+		}
+		if string(oldConfig) != nextConfig {
+			wasRunning = s.mgr.Stats().Running
+			if s.mgr.ApplyConfig(nextConfig, wasRunning, false) != nil {
+				return false
+			}
+			applied = true
+		}
 	}
 	s.mu.Lock()
 	previous := s.state.Clone()
@@ -2255,7 +2279,7 @@ func (s *Server) refreshSingleSubBackground(sub model.Subscription) bool {
 	}
 	s.mu.Unlock()
 	if persistErr != nil {
-		if len(oldConfig) > 0 {
+		if applied && len(oldConfig) > 0 {
 			_ = s.mgr.ApplyConfig(string(oldConfig), wasRunning, false)
 		}
 		return false

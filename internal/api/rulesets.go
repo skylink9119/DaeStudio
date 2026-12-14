@@ -285,7 +285,11 @@ func (s *Server) changeRuleSet(ctx context.Context, action string, req ruleSetRe
 		return err
 	}
 	if rebuild {
-		if err := s.mgr.InstallRuleSets(ctx, cache, next, persist); err != nil {
+		install := s.mgr.InstallRuleSets
+		if background {
+			install = s.mgr.RefreshRuleSets
+		}
+		if err := install(ctx, cache, next, persist); err != nil {
 			return failure("", err)
 		}
 	} else if err := persist(); err != nil {
